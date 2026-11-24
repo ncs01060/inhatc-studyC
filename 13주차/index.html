@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GPS 경로 시각화</title>
+    <!-- Leaflet CSS -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <style>
+      body,
+      html {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      #map {
+        width: 100%;
+        height: 100%;
+      }
+      .info-panel {
+        position: absolute;
+        top: 15px;
+        right: 15px;
+        z-index: 1000;
+        background: rgba(255, 255, 255, 0.95);
+        padding: 15px;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+        max-width: 260px;
+      }
+      .info-panel h3 {
+        margin: 0 0 8px 0;
+        font-size: 16px;
+        color: #333;
+      }
+      .info-panel p {
+        margin: 4px 0;
+        font-size: 13px;
+        color: #555;
+      }
+      .legend-dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div class="info-panel">
+      <h3>GPS 트래킹 정보</h3>
+      <p id="status">데이터 불러오는 중...</p>
+      <p id="point-count"></p>
+      <hr style="border: 0; border-top: 1px solid #eee; margin: 8px 0" />
+      <p>
+        <span class="legend-dot" style="background: #28a745"></span>출발 지점
+        (Start)
+      </p>
+      <p>
+        <span class="legend-dot" style="background: #dc3545"></span>도착 지점
+        (End)
+      </p>
+      <p>
+        <span class="legend-dot" style="background: #007bff"></span>경유 지점
+        (클릭 시 정보 표시)
+      </p>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+      // 1. 지도 초기화 (데이터 로드 전 임시 중심 좌표)
+      const map = L.map("map").setView([42.3634, -71.098465], 16);
+
+      // 2. OpenStreetMap 타일 레이어 추가 (API 키 불필요)
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors",
+      }).addTo(map);
+
+      // 3. output.json 데이터 불러오기
+      fetch("./output.json")
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`HTTP 오류! 상태 코드: ${response.status}`);
+          }
+          return response.text(); // 텍스트로 먼저 받아 형식 보정
+        })
+        .then((rawText) => {
+          let trimmed = rawText.trim();
+          // 만약 C언어 출력물이 대괄호 [ ] 없이 객체만 나열된 경우를 대비한 자동 보정
+          if (!trimmed.startsWith("[")) {
+            trimmed = trimmed.replace(/,\s*$/, ""); // 맨 끝 불필요한 쉼표 제거
+            trimmed = `[${trimmed}]`;
+          }
+
+          const gpsData = JSON.parse(trimmed);
+
+          if (!gpsData || gpsData.length === 0) {
+            document.getElementById("status").innerText =
+              "표시할 GPS 데이터가 없습니다.";
+            return;
+          }
+
+          document.getElementById("status").innerText = "데이터 로드 완료";
+          document.getElementById("point-count").innerText =
+            `총 좌표 개수: ${gpsData.length}개`;
+
+          const latLngs = [];
+
+          // 4. 각 좌표 순회하며 마커 생성 및 경로 배열에 추가
+          gpsData.forEach((point, index) => {
+            // 작성하신 JSON 키 이름('longtitude')과 표준 키('longitude') 모두 지원
+            const lat = point.latitude;
+            const lng =
+              point.longtitude !== undefined
+                ? point.longtitude
+                : point.longitude;
+            const info = point.info || "정보 없음";
+
+            if (lat === undefined || lng === undefined) return;
+
+            const coord = [lat, lng];
+            latLngs.push(coord);
+
+            // 출발점(초록), 도착점(빨강), 경유지(파랑) 색상 구분
+            let markerColor = "#007bff";
+            let radius = 5;
+            let titlePrefix = `포인트 #${index + 1}`;
+
+            if (index === 0) {
+              markerColor = "#28a745";
+              radius = 8;
+              titlePrefix = "출발점 (Start)";
+            } else if (index === gpsData.length - 1) {
+              markerColor = "#dc3545";
+              radius = 8;
+              titlePrefix = "도착점 (End)";
+            }
+
+            // 원형 마커 추가 및 클릭 팝업 바인딩
+            const marker = L.circleMarker(coord, {
+              radius: radius,
+              fillColor: markerColor,
+              color: "#ffffff",
+              weight: 1.5,
+              opacity: 1,
+              fillOpacity: 0.9,
+            }).addTo(map);
+
+            marker.bindPopup(`
+                    <b>${titlePrefix}</b><br>
+                    위도: ${lat}<br>
+                    경도: ${lng}<br>
+                    정보: <strong>${info}</strong>
+                `);
+          });
+
+          // 5. 이동 경로 선(Polyline) 그리기
+          const polyline = L.polyline(latLngs, {
+            color: "#007bff",
+            weight: 4,
+            opacity: 0.7,
+          }).addTo(map);
+
+          // 6. 전체 경로가 한눈에 들어오도록 지도 줌/위치 자동 맞춤
+          map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
+        })
+        .catch((error) => {
+          console.error("JSON 로드 실패:", error);
+          document.getElementById("status").innerHTML =
+            `<span style="color:red;">오류 발생: ${error.message}</span>`;
+        });
+    </script>
+  </body>
+</html>
